@@ -1,14 +1,16 @@
 // Solid modelling for the boat, tank and water insert.
 // Uses manifold-3d (WASM) so every exported STL is a single watertight,
 // manifold solid that slicers accept without repair.
-import Module from '../vendor/manifold/manifold.js?v=20261205052934';
-import { hullPolygon, polyMoments, halfWidthAt } from './hull.js?v=20261205052934';
+import Module from '../vendor/manifold/manifold.js?v=20261205170223';
+import { hullPolygon, polyMoments, halfWidthAt } from './hull.js?v=20261205170223';
+import { loadFont, textContours } from './text.js?v=20261205170223';
 
 let M = null;
 export async function initGeometry() {
   if (M) return;
   M = await Module();
   M.setup();
+  await loadFont();
 }
 
 // --- tiny scoped allocator: every WASM object created through T() is freed
@@ -40,6 +42,40 @@ function extrude(cs, h, z0 = 0) {
   const m = T(cs.extrude(h));
   return z0 ? T(m.translate([0, 0, z0])) : m;
 }
+
+/**
+ * Largest text (cap height ≤ hMax) that fits inside `region`, centred at (cx, cy).
+ * `layouts` is a list of line arrangements to try, e.g. [['BOAT ENCLOSED'], ['BOAT', 'ENCLOSED']].
+ * Returns { cs, h } or null if nothing legible (≥ minH) fits.
+ */
+function fitText(layouts, region, cx, cy, hMax, { mirror = false, minH = 3, angle = 0 } = {}) {
+  let best = null;
+  for (const lines of layouts) {
+    if (!lines.join('').trim()) continue;
+    let h = hMax;
+    for (let i = 0; i < 30 && h >= minH; i++, h *= 0.92) {
+      if (best && h <= best.h) break;
+      const { contours } = textContours(lines, h, mirror);
+      if (!contours.length) break;
+      let cs = T(new M.CrossSection(contours, 'NonZero'));
+      if (angle) cs = T(cs.rotate(angle));
+      cs = T(cs.translate([cx, cy]));
+      if (T(cs.subtract(region)).area() < 1e-3) { best = { cs, h }; break; }
+    }
+  }
+  return best;
+}
+const splitTwo = (str) => {
+  const w = str.trim().split(/\s+/);
+  if (w.length < 2) return [[str.trim()]];
+  let bi = 1, bd = Infinity;
+  for (let i = 1; i < w.length; i++) {
+    const d = Math.abs(w.slice(0, i).join(' ').length - w.slice(i).join(' ').length);
+    if (d < bd) { bd = d; bi = i; }
+  }
+  return [[str.trim()], [w.slice(0, bi).join(' '), w.slice(bi).join(' ')]];
+};
+const engraveDepth = (pr) => +(Math.max(0.4, 3 * pr.layerHeight)).toFixed(2);
 
 function meshOut(man) {
   const mesh = man.getMesh();
@@ -148,7 +184,7 @@ export function buildBoat(p) {
 // ---------------------------------------------------------------- TANK ----
 
 /** Tank: open-top rounded box. Inner (water) dimensions are what you set. */
-export function buildTank(t) {
+export function buildTank(t, pr) {
   return scoped(() => {
     const Li = t.innerLength, Wi = t.innerWidth, Di = t.innerDepth;
     const w = t.wallThickness, f = t.floorThickness, ri = t.innerRadius;
@@ -157,11 +193,23 @@ export function buildTank(t) {
     let tank = T(extrude(outer, Di + f).subtract(extrude(inner, Di + 1, f)));
     if (t.fillLine && t.waterLevel > 1 && t.waterLevel < Di - 1) {
       const gd = Math.min(0.6, w * 0.35), gh = 0.8;
-      const groove = T(T(inner.offset(gd, 'Round', 2, SEG)).subtract(inner));
+      // overlap into the cavity so no surface is coincident with the wall (avoids slivers)
+      const groove = T(T(inner.offset(gd, 'Round', 2, SEG)).subtract(T(inner.offset(-0.5, 'Round', 2, SEG))));
       tank = T(tank.subtract(extrude(groove, gh, f + t.waterLevel - gh / 2)));
     }
+    // name engraved into the underside, mirrored so it reads correctly from below
+    let nameH = 0;
+    if (t.nameText && t.nameText.trim()) {
+      const region = roundedRect(Li + 2 * w - 20, Wi + 2 * w - 20, Math.max(0, ri + w - 10));
+      const fit = fitText(splitTwo(t.nameText), region, 0, 0, 16, { mirror: true });
+      if (fit) {
+        const dep = Math.min(engraveDepth(pr), f * 0.4);
+        tank = T(tank.subtract(extrude(fit.cs, dep + 1, -1)));
+        nameH = fit.h;
+      }
+    }
     const mesh = meshOut(tank);
-    return { mesh, bbox: bbox(mesh), volume: tank.volume() };
+    return { mesh, bbox: bbox(mesh), volume: tank.volume(), nameH };
   });
 }
 
@@ -253,6 +301,8 @@ export function waterField(t, boat, pl, res) {
   const lamW = Math.max(5, t.windLength * 0.55);
   const decay = Math.max(20, t.wakeLength);
   const sDiv = Math.sin((35 * Math.PI) / 180), cDiv = Math.cos((35 * Math.PI) / 180);
+  const sharp = (c) => 2.2 * Math.pow((c + 1) / 2, 2.4) - 0.55;   // narrow crests, wide troughs
+  const slick = pl && t.slick ? slickMask(t, boat, pl) : null;
 
   return (x, y) => {
     // --- Gerstner: find the undisplaced point p0 with p0 + D(p0) = (x, y)
@@ -265,17 +315,30 @@ export function waterField(t, boat, pl, res) {
       }
       px = x - dx; py = y - dy;
     }
-    let h = 0;
-    for (const c of comps) h += c.a * Math.sin(c.k * (px * c.cx + py * c.cy) + c.ph);
+    let hS = 0, hW = 0;
+    for (let i = 0; i < comps.length; i++) {
+      const c = comps[i];
+      const v = c.a * Math.sin(c.k * (px * c.cx + py * c.cy) + c.ph);
+      if (i < nSwell) hS += v; else hW += v;
+    }
     // --- ripples in patches; a bit stronger on crests
+    let hR = 0;
     if (ripA > 0) {
       let m = 0;
       for (const p of patch) m += Math.sin(p.k * (x * p.cx + y * p.cy) + p.ph);
-      m = Math.max(0, Math.min(1, 0.45 + 0.35 * m)) * (1 + 0.6 * Math.max(0, h) / (sigma * 2 + 1e-6));
+      m = Math.max(0, Math.min(1, 0.45 + 0.35 * m)) * (1 + 0.6 * Math.max(0, hS + hW) / (sigma * 2 + 1e-6));
       let r = 0;
       for (const c of rip) r += Math.sin(c.k * (x * c.cx + y * c.cy) + c.ph);
-      h += ripA * m * r;
+      hR = ripA * m * r;
     }
+    // --- soap slick: lowered surface tension damps ripples and short waves
+    let sl = null;
+    if (slick) {
+      sl = slick.info(x, y);
+      hR *= 1 - 0.92 * sl.m;
+      hW *= 1 - 0.55 * sl.m;
+    }
+    let h = hS + hW + hR;
     if (!pl) return h;
 
     // --- boat: distance to hull (boat frame: u from stern, v across)
@@ -289,27 +352,71 @@ export function waterField(t, boat, pl, res) {
     h *= s * s * (3 - 2 * s);
     // the boat's own waves sit on top of the calm ring
     if (Aw > 0) {
-      // bow wave: a crest wrapped around the nose
-      if (u > L - Lb - 5) {
+      // bow wave: a crest wrapped around the nose, plus the shoulder trough behind it
+      if (u > L - Lb - 8) {
         const along = Math.min(1, Math.max(0, (u - (L - Lb)) / Lb + 0.3));
-        h += 0.7 * Aw * along * Math.exp(-((dist - 3) ** 2) / 8);
+        h += 0.8 * Aw * along * Math.exp(-((dist - 3) ** 2) / 8);
+        h -= 0.25 * Aw * (1 - along) * Math.exp(-((dist - 4) ** 2) / 10) * (u < L - Lb + 6 ? 1 : 0);
       }
-      // Kelvin wake behind the stern
-      const ub = -u;                                     // distance behind the stern
+      // Kelvin wake behind the stern: transverse waves inside a 19.5° wedge,
+      // sharper divergent waves along its arms
+      const ub = -u;
+      const wd = sl ? 1 - 0.65 * sl.m : 1;   // soap damps the short wake waves too
       if (ub > -2) {
         const uu = Math.max(0, ub);
         const env = Math.exp(-uu / decay) * (1 - Math.exp(-(uu + 1) / 5));
         const edge = uu * tanA + pl.halfBeam;
         if (av < edge) {
           const q = av / edge;
-          h += Aw * 0.4 * env * Math.cos((2 * Math.PI * uu) / lamW) * (1 - q * q);
+          h += wd * Aw * 0.45 * env * sharp(Math.cos((2 * Math.PI * uu) / lamW)) * (1 - q * q);
         }
-        const sig = 0.3 * lamW + 0.04 * uu;
-        h += Aw * env * Math.exp(-(((av - edge) / sig) ** 2)) * Math.cos((2 * Math.PI * (uu * cDiv + av * sDiv)) / (lamW * 0.8));
+        const sig = 0.6 * lamW + 0.06 * uu;
+        const c = Math.cos((2 * Math.PI * (uu * cDiv + av * sDiv)) / (lamW * 0.8));
+        h += Aw * 0.8 * env * Math.exp(-(((av - edge) / sig) ** 2)) * (1.6 * Math.pow((c + 1) / 2, 1.6) - 0.55);
       }
     }
+    if (sl) h += slick.relief(x, y, sl);
     return h;
   };
+}
+
+/**
+ * The soap slick behind the stern, where surface tension is lowered.
+ *  info(x,y) -> { m: 0..1 inside the slick, e: mm inside its edge }
+ *  relief(): the raised "Reynolds ridge" along the slick's edge, and the pair
+ *            of Marangoni swirls the spreading soap makes at the stern corners.
+ */
+export function slickMask(t, boat, pl) {
+  const tanS = Math.tan((t.slickAngle * Math.PI) / 180);
+  const Ls = Math.max(10, t.slickLength);
+  const w0 = Math.max(1.5, boat.slotWidth || 1.5) / 2 + 1.5;
+  const ss = (a, b, x) => { const k = Math.min(1, Math.max(0, (x - a) / (b - a))); return k * k * (3 - 2 * k); };
+  const info = (x, y) => {
+    const u = pl.sternX - x;                 // distance behind the stern
+    if (u < -2) return { m: 0, e: -99, fade: 0 };
+    const v = Math.abs(y - pl.cy);
+    const uu = Math.max(0, u);
+    // the slick fans out from the slot, widening fastest close to the boat
+    const w = w0 + (pl.halfBeam * 0.8) * (1 - Math.exp(-uu / 12)) + uu * tanS;
+    const fade = uu < Ls ? 1 : Math.exp(-(((uu - Ls) / (0.18 * Ls)) ** 2));
+    const e = w - v;
+    return { m: ss(-1, 2, e) * fade * ss(-2, 1.5, u), e, fade, u };
+  };
+  const A = t.slickRidge;
+  const vx = pl.sternX - 3.5, vy = pl.halfBeam * 0.72;
+  const relief = (x, y, sl) => {
+    let r = 0;
+    if (sl.u > 0 && A > 0) {
+      r += A * sl.fade * Math.exp(-((sl.e / 0.9) ** 2));          // Reynolds ridge
+      r -= 0.35 * A * sl.fade * Math.exp(-(((sl.e - 2.2) / 1.2) ** 2));
+    }
+    for (const sgn of [-1, 1]) {                                   // Marangoni swirls
+      const rr = Math.hypot(x - vx, y - (pl.cy + sgn * vy));
+      r += A * (-1.2 * Math.exp(-(rr * rr) / 5) + 0.45 * Math.exp(-(((rr - 3.6) / 1.0) ** 2)));
+    }
+    return r;
+  };
+  return { info, relief, mask: (x, y) => info(x, y).m };
 }
 
 function heightfieldManifold(x0, x1, y0, y1, res, zfun) {
@@ -392,16 +499,51 @@ export function buildInsert(t, boat, pocketDepth, pr) {
     let ins = T(field.intersect(extrude(outline, level + 50, -1)));
 
     const floorZ = Math.max(0.6, level - pocketDepth);
+    const dep = engraveDepth(pr);
+    const rn = Math.min(9, Wy / 6);
+    let pocketTextH = 0, storage = null, nameH = 0;
+    let freeX0 = -Lx / 2 + (t.fingerNotches ? rn : 0) + 6, freeX1 = Lx / 2 - (t.fingerNotches ? rn : 0) - 6;
     if (pl) {
       const pocket2d = T(hullCS(boat, pr.pocketClearance).translate([pl.sternX, pl.cy]));
       ins = T(ins.subtract(extrude(pocket2d, level + 60, floorZ)));
+      // text engraved into the flat floor of the pocket
+      if (t.pocketText && t.pocketText.trim()) {
+        const region = T(pocket2d.offset(-3, 'Round', 2, SEG));
+        const c = boat.length / 2 - (boat.bowLength || 0) * 0.15;
+        const fit = fitText(splitTwo(t.pocketText.toUpperCase()), region, pl.sternX + c, pl.cy, 9, { minH: 2.5 });
+        if (fit) {
+          ins = T(ins.subtract(extrude(fit.cs, dep + 1, floorZ - dep)));
+          pocketTextH = fit.h;
+        }
+      }
+      // storage recess in the underside, right below the pocket: the boat rides
+      // between the tank floor and the insert so it can't get lost
+      if (t.storage) {
+        const H = boat.baseThickness + boat.wallHeight;
+        const top = H + 0.8;                                    // headroom for bridge sag
+        const roof = floorZ - dep - top;
+        storage = { ok: roof >= 1.6, height: top, roof };
+        if (storage.ok) {
+          const garage = T(hullCS(boat, pr.pocketClearance + 0.4).translate([pl.sternX, pl.cy]));
+          ins = T(ins.subtract(extrude(garage, top + 1, -1)));
+          freeX1 = Math.min(freeX1, pl.sternX - pr.pocketClearance - 6);
+        }
+      }
     }
     if (t.fingerNotches) {
-      const rn = Math.min(9, Wy / 6);
       const notch = T(T(circle(rn, -Lx / 2, 0)).add(circle(rn, Lx / 2, 0)));
       ins = T(ins.subtract(extrude(notch, level + 60, -5)));
     }
+    // name on the underside (mirrored so it reads correctly from below)
+    if (t.nameText && t.nameText.trim() && freeX1 - freeX0 > 20) {
+      const region = rect(freeX0, freeX1, -Wy / 2 + 8, Wy / 2 - 8);
+      const fit = fitText(splitTwo(t.nameText), region, (freeX0 + freeX1) / 2, 0, 16, { mirror: true });
+      if (fit) {
+        ins = T(ins.subtract(extrude(fit.cs, dep + 1, -1)));
+        nameH = fit.h;
+      }
+    }
     const mesh = meshOut(ins);
-    return { mesh, bbox: bbox(mesh), volume: ins.volume(), floorZ, placement: pl, zMin, zMax };
+    return { mesh, bbox: bbox(mesh), volume: ins.volume(), floorZ, placement: pl, zMin, zMax, pocketTextH, storage, nameH };
   });
 }

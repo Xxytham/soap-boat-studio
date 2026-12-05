@@ -169,3 +169,4 @@ button.ghost { background: rgba(255,255,255,.85); }
 .eq-v b { color: var(--navy); }
 .eq-note { font-size: .74rem; color: var(--muted); }
 @media (max-width: 1250px) { .two-col { grid-template-columns: 1fr; } }
+.text-in { width: 100%; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; font: inherit; font-size: .88rem; }

@@ -1,8 +1,8 @@
-import { initGeometry, buildBoat, buildTank, buildInsert, boatPlacement, SEA_STATES } from './geometry.js?v=20261205052934';
-import { analyze, optimize, resolveBoat, printerFeatures, MATERIALS, PROPELLANTS, PRINTERS } from './physics.js?v=20261205052934';
-import { Viewer } from './viewer.js?v=20261205052934';
-import { boatDiagram, tankDiagram } from './diagram.js?v=20261205052934';
-import { toBinarySTL, placeOnBed, makeZip, download } from './stl.js?v=20261205052934';
+import { initGeometry, buildBoat, buildTank, buildInsert, boatPlacement, slickMask, SEA_STATES } from './geometry.js?v=20261205170223';
+import { analyze, optimize, resolveBoat, printerFeatures, MATERIALS, PROPELLANTS, PRINTERS } from './physics.js?v=20261205170223';
+import { Viewer } from './viewer.js?v=20261205170223';
+import { boatDiagram, tankDiagram } from './diagram.js?v=20261205170223';
+import { toBinarySTL, placeOnBed, makeZip, download } from './stl.js?v=20261205170223';
 
 // ------------------------------------------------------------ defaults ---
 const { label: _pl, ...MK4S } = PRINTERS.mk4s;
@@ -21,12 +21,14 @@ const DEFAULTS = {
     innerRadius: 8, fillLine: true,
     waterLevel: 18, seaState: 'ocean', ...OCEAN, waveDirection: -30, waveSeed: 7,
     resolution: 0.8, fingerNotches: true,
-    boatSlot: true, wake: true, wakeStrength: 1.0, wakeLength: 120,
+    boatSlot: true, wake: true, wakeStrength: 1.4, wakeLength: 140,
+    slick: true, slickLength: 110, slickAngle: 8, slickRidge: 0.45,
+    pocketText: 'Boat Enclosed', storage: true, nameText: 'Ethan Rapoport',
   },
   view: { boatWater: true, showTank: true, showInsert: true, showBoat: true, showWater: false, exploded: false },
 };
 
-const STORE_KEY = 'soap-boat-studio-v2';
+const STORE_KEY = 'soap-boat-studio-v3';
 const state = loadState();
 function loadState() {
   const s = structuredClone(DEFAULTS);
@@ -165,6 +167,18 @@ const TANK_UI = [
       { o: 'tank', k: 'wake', label: 'Bow wave and V-shaped wake', type: 'checkbox' },
       { o: 'tank', k: 'wakeStrength', label: 'Wake height', min: 0, max: 4, step: 0.05, unit: 'mm', showIf: () => state.tank.wake },
       { o: 'tank', k: 'wakeLength', label: 'Wake length', min: 20, max: 500, step: 5, unit: 'mm', showIf: () => state.tank.wake, desc: 'Distance over which the wake fades out.' },
+      { o: 'tank', k: 'slick', label: 'Soap slick behind the boat', type: 'checkbox', desc: 'Where the soap has lowered the surface tension. Soap damps ripples, so the slick is a smooth trail edged by a small raised rim (a "Reynolds ridge"), with two swirls at the stern.' },
+      { o: 'tank', k: 'slickLength', label: 'Slick length', min: 10, max: 400, step: 5, unit: 'mm', showIf: () => state.tank.slick },
+      { o: 'tank', k: 'slickAngle', label: 'Slick spread', min: 0, max: 35, step: 0.5, unit: '°', showIf: () => state.tank.slick, desc: 'How fast the soapy trail widens behind the boat.' },
+      { o: 'tank', k: 'slickRidge', label: 'Edge ridge height', min: 0, max: 1.5, step: 0.05, unit: 'mm', showIf: () => state.tank.slick },
+    ],
+  },
+  {
+    title: 'Labels & boat storage', id: 'labels', open: true,
+    fields: [
+      { o: 'tank', k: 'nameText', label: 'Name on the bottom of the tank and insert', type: 'text', desc: 'Engraved into the underside, mirrored so it reads correctly when you flip the part over. The boat stays blank.' },
+      { o: 'tank', k: 'pocketText', label: 'Text in the boat pocket', type: 'text', desc: 'Engraved into the flat floor of the pocket. Shown when the boat is stored under the insert.' },
+      { o: 'tank', k: 'storage', label: 'Boat storage recess under the insert', type: 'checkbox', desc: 'A boat-shaped hollow in the insert\'s underside, right below the pocket. The boat rides between the tank floor and the insert, so the insert still sits flush. Its roof prints as a bridge, so no supports are needed.' },
     ],
   },
   {
@@ -209,6 +223,10 @@ function renderForm(container, prefix, sections, onChange) {
       if (f.type === 'select') {
         row.innerHTML = `<label for="${id}">${f.label}</label><select id="${id}">${f.options.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select>${desc}`;
         row.querySelector('select').addEventListener('change', (e) => { state[f.o][f.k] = e.target.value; onChange(f); });
+      } else if (f.type === 'text') {
+        row.innerHTML = `<label for="${id}">${f.label}</label><input type="text" class="text-in" id="${id}" maxlength="40" spellcheck="false">${desc}`;
+        const inp = row.querySelector('input');
+        inp.addEventListener('change', () => { state[f.o][f.k] = inp.value; onChange(f); });
       } else if (f.type === 'checkbox') {
         row.innerHTML = `<label><input type="checkbox" id="${id}"> <span>${f.label}</span></label>${desc}`;
         row.querySelector('input').addEventListener('change', (e) => { state[f.o][f.k] = e.target.checked; onChange(f); });
@@ -256,6 +274,7 @@ function syncForm() {
     const v = state[f.o][f.k];
     if (f.type === 'select') row.querySelector('select').value = v;
     else if (f.type === 'checkbox') row.querySelector('input').checked = !!v;
+    else if (f.type === 'text') { const inp = row.querySelector('input'); if (document.activeElement !== inp) inp.value = v; }
     else {
       const sv = v * (f.scale || 1);
       row.querySelector('input[type=range]').value = sv;
@@ -317,9 +336,25 @@ function rebuildBoat() {
     sizeX: p.length * 1.5, sizeY: p.beam * 2.6, center: [p.length / 2, 0], z0: -6,
     height: boatResult.sinks ? 6 + boatModel.summary.H + 1 : 6 + boatResult.draft, visible: state.view.boatWater,
   });
+  boatViewer.setPart('slick', slickFan(p, boatResult.sinks ? 0 : boatResult.draft), { color: 0xc8e89a, opacity: 0.6, renderOrder: 6, visible: state.view.boatWater });
+  boatViewer.parts.get('slick').userData.noFrame = true;
   boatViewer.frame();
   renderBoatResults();
   tankDirty = true;
+}
+
+// soapy, low-surface-tension trail behind the stern (same shape as on the insert)
+function slickFan(p, z) {
+  const N = 40, Ls = p.length * 1.1, tanS = Math.tan((state.tank.slickAngle * Math.PI) / 180);
+  const w0 = p.slotWidth / 2 + 1.5;
+  const vert = new Float32Array((N + 1) * 2 * 3), tri = new Uint32Array(N * 6);
+  for (let i = 0; i <= N; i++) {
+    const u = (Ls * i) / N;
+    const w = w0 + (p.beam / 2) * 0.8 * (1 - Math.exp(-u / 12)) + u * tanS;
+    vert.set([-u, w, z + 0.05, -u, -w, z + 0.05], i * 6);
+    if (i < N) tri.set([2 * i, 2 * i + 1, 2 * i + 3, 2 * i, 2 * i + 3, 2 * i + 2], i * 6);
+  }
+  return { vert, tri };
 }
 
 function transformMesh(mesh, dx, dy, dz) {
@@ -331,7 +366,7 @@ function transformMesh(mesh, dx, dy, dz) {
 // --- tank/insert are built in a Web Worker (falls back to the main thread)
 let worker = null, workerBusy = false, pendingJob = null, jobId = 0, waiters = [];
 try {
-  worker = new Worker(new URL('./worker.js?v=20261205052934', import.meta.url), { type: 'module' });
+  worker = new Worker(new URL('./worker.js?v=20261205170223', import.meta.url), { type: 'module' });
   worker.onmessage = (e) => onTankBuilt(e.data);
   worker.onerror = (e) => { console.warn('worker failed, using main thread', e); worker = null; workerBusy = false; if (pendingJob) runJob(pendingJob); };
 } catch (_) { worker = null; }
@@ -346,7 +381,7 @@ function runJob(job) {
   if (worker) { worker.postMessage(job); return; }
   setTimeout(() => {
     try {
-      onTankBuilt({ id: job.id, ok: true, tank: buildTank(job.tank), insert: buildInsert(job.tank, job.boat, job.pocketDepth, job.printer) });
+      onTankBuilt({ id: job.id, ok: true, tank: buildTank(job.tank, job.printer), insert: buildInsert(job.tank, job.boat, job.pocketDepth, job.printer) });
     } catch (err) { onTankBuilt({ id: job.id, ok: false, error: err.message }); }
   }, 30);
 }
@@ -365,8 +400,9 @@ function onTankBuilt(msg) {
   insertModel = msg.insert;
   const t = state.tank;
   tankViewer.setPart('tank', tankModel.mesh, { color: 0xe9eef3, opacity: 0.45, edges: true, edgeAngle: 30, edgeOpacity: 0.5, renderOrder: 2 });
-  tankViewer.setPart('insert', insertModel.mesh, { heightColors: { level: t.waterLevel, amp: Math.max(0.4, t.waveHeight / 2) }, roughness: 0.35, crease: 60 });
   const pl = boatPlacement(t, boatP(), state.printer.fitClearance);
+  const tint = t.slick && t.boatSlot ? slickMask(t, boatP(), pl).mask : null;
+  tankViewer.setPart('insert', insertModel.mesh, { heightColors: { level: t.waterLevel, amp: Math.max(0.4, t.waveHeight / 2), tint }, roughness: 0.35, crease: 60 });
   const bz = t.boatSlot ? insertModel.floorZ : t.waterLevel - pocketDepth();
   tankViewer.setPart('boat', transformMesh(boatModel.mesh, pl.sternX, pl.cy, bz), { color: 0xf0a04b, edges: true, edgeAngle: 30 });
   applyTankView();
@@ -508,6 +544,11 @@ function renderTankResults() {
     card('Waves', `${n(insertModel.zMax - insertModel.zMin, 1)} mm`, `highest crest to deepest trough (${n(insertModel.zMin, 1)}–${n(insertModel.zMax, 1)} mm)`),
     card('Boat pocket', t.boatSlot ? `${n(pocketDepth(), 2)} mm deep` : 'off', t.boatSlot ? `= the boat's draft, +${pr.pocketClearance} mm gap per side` : ''),
     card('Boat', `${n(bs[0], 1)} × ${n(bs[1], 1)} × ${n(bs[2], 2)}`, `mm · ${fit(bs)}`),
+    card('Boat storage', !t.storage || !t.boatSlot ? 'off' : insertModel.storage?.ok ? `${n(insertModel.storage.height, 1)} mm recess` : 'no room',
+      !t.storage || !t.boatSlot ? '' : insertModel.storage?.ok ? `under the insert, roof ${n(insertModel.storage.roof, 1)} mm thick` : 'raise the water level to make room', insertModel.storage && !insertModel.storage.ok ? 'warn' : ''),
+    card('Engraving', t.nameText?.trim() ? `"${t.nameText.trim()}"` : 'no name', [
+      tankModel.nameH ? `tank bottom ${n(tankModel.nameH, 0)} mm tall` : '', insertModel.nameH ? `insert bottom ${n(insertModel.nameH, 0)} mm` : '',
+      insertModel.pocketTextH ? `pocket text ${n(insertModel.pocketTextH, 1)} mm` : ''].filter(Boolean).join(' · ')),
   ].join('');
   const w = [];
   if (t.waterLevel + t.waveHeight / 2 > t.innerDepth - 4) w.push(['warn', 'The water surface is within 4 mm of the rim, so real water may slosh out. Make the tank deeper.']);
@@ -518,6 +559,9 @@ function renderTankResults() {
   if (t.innerWidth < p.beam * 1.6) w.push(['info', 'The tank is narrow for this boat, so it will rub the walls.']);
   if (!fitsBed(ts)) w.push(['bad', `The tank (${n(ts[0], 0)} × ${n(ts[1], 0)} mm) is bigger than the ${pr.bedX} × ${pr.bedY} mm bed.`]);
   if (!fitsBed(is)) w.push(['bad', 'The insert is bigger than the print bed.']);
+  if (t.storage && t.boatSlot && insertModel.storage && !insertModel.storage.ok) w.push(['warn', `There isn't enough height under the boat pocket for the storage recess. It needs about ${n(insertModel.storage.height + 1.6 + 0.6, 1)} mm below the pocket floor. Raise the water level.`]);
+  if (t.nameText?.trim() && (!tankModel.nameH || !insertModel.nameH)) w.push(['info', 'The name did not fit on every part. Shorten it or enlarge the tank.']);
+  if (t.pocketText?.trim() && t.boatSlot && !insertModel.pocketTextH) w.push(['info', 'The pocket text did not fit in the pocket floor. Shorten it or make the boat bigger.']);
   $('#tank-warnings').innerHTML = w.map(([c, x]) => `<li class="${c}">${x}</li>`).join('');
   $('#tank-diagram').innerHTML = tankDiagram(t, p, pr, pocketDepth());
   if (hlKey) highlight(hlKey);
@@ -594,6 +638,7 @@ async function main() {
 
   boatViewer = new Viewer($('#boat-view'));
   tankViewer = new Viewer($('#tank-view'));
+  window.__soapBoat = { boatViewer, tankViewer };   // handy for debugging / automated checks
   wireDiagram($('#boat-diagram'));
   wireDiagram($('#tank-diagram'));
 
@@ -605,7 +650,7 @@ async function main() {
     el.addEventListener('change', () => {
       state.view[k] = el.checked;
       saveState();
-      if (k === 'boatWater') boatViewer.setVisible('water', el.checked);
+      if (k === 'boatWater') { boatViewer.setVisible('water', el.checked); boatViewer.setVisible('slick', el.checked); }
       else applyTankView();
     });
   }

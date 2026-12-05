@@ -12,7 +12,8 @@ const RAMP = [
   [0.9, [0.70, 0.90, 0.97]],
   [1.15, [0.97, 0.99, 1.00]],
 ];
-function heightColors(vert, { level, amp }) {
+const SOAP = [0.80, 0.93, 0.72];   // preview-only tint for the soap slick
+function heightColors(vert, { level, amp, tint }) {
   const n = vert.length / 3, col = new Float32Array(n * 3);
   for (let i = 0; i < n; i++) {
     const t = (vert[i * 3 + 2] - level) / Math.max(0.2, amp);
@@ -20,7 +21,11 @@ function heightColors(vert, { level, amp }) {
     while (k < RAMP.length - 2 && t > RAMP[k + 1][0]) k++;
     const [t0, c0] = RAMP[k], [t1, c1] = RAMP[k + 1];
     const f = Math.max(0, Math.min(1, (t - t0) / (t1 - t0)));
-    for (let j = 0; j < 3; j++) col[i * 3 + j] = c0[j] + (c1[j] - c0[j]) * f;
+    const m = tint && Math.abs(vert[i * 3 + 2] - level) < amp * 2.5 ? 0.32 * tint(vert[i * 3], vert[i * 3 + 1]) : 0;
+    for (let j = 0; j < 3; j++) {
+      const c = c0[j] + (c1[j] - c0[j]) * f;
+      col[i * 3 + j] = c + (SOAP[j] - c) * m;
+    }
   }
   return new THREE.BufferAttribute(col, 3);
 }

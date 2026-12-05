@@ -1,6 +1,6 @@
 // Live, labelled SVG drawings. Every dimension carries data-key="<setting>"
 // so hovering a control highlights its dimension (and vice versa).
-import { hullPolygon } from './hull.js?v=20261205052934';
+import { hullPolygon } from './hull.js?v=20261205170223';
 
 const n = (v, d = 1) => (+v).toFixed(d).replace(/\.0+$/, '').replace(/(\.\d*?)0+$/, '$1');
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;');
@@ -130,7 +130,13 @@ export function tankDiagram(t, boat, pr, pocketDepth) {
     g += `<rect x="${bs}" y="${Z(lvl) - 1}" width="${be - bs}" height="${bz - Z(lvl) + 1}" fill="#fff"/>`;
     const H = boat.baseThickness + boat.wallHeight;
     g += `<rect x="${bs + 1}" y="${Z(lvl - pocketDepth + H)}" width="${be - bs - 2}" height="${H * sz}" fill="#f0a04b" stroke="#a86416"/>`;
-    g += leader((bs + be) / 2, Z(lvl + H) - 1, (bs + be) / 2 + 20, Z(Ho) + 16, `pocket ${n(pocketDepth, 2)} = draft`, 'boatSlot');
+    if (t.storage) {
+      const sh = H + 0.8;
+      g += `<rect x="${bs - 1}" y="${Z(ft + sh)}" width="${be - bs + 2}" height="${sh * sz}" fill="#fff" stroke="#2b4560" stroke-dasharray="3 2"/>`;
+      g += `<rect x="${bs + 2}" y="${Z(ft + H)}" width="${be - bs - 4}" height="${H * sz}" fill="#f0a04b" opacity=".45"/>`;
+      g += leader(bs + 20, Z(ft + sh / 2), bs - 12, Z(0) + 20, 'boat stored here', 'storage');
+    }
+    g += leader((bs + be) / 2, Z(lvl + H) - 1, (bs + be) / 2 + 2, Z(Ho) + 16, `pocket ${n(pocketDepth, 2)} = draft`, 'boatSlot');
   }
   g += `<line x1="${X(-Lo / 2) - 10}" y1="${Z(lvl)}" x2="${xa + 30}" y2="${Z(lvl)}" stroke="#2f7fd0" stroke-dasharray="4 3"/>`;
   // dims
@@ -139,7 +145,7 @@ export function tankDiagram(t, boat, pr, pocketDepth) {
   g += dimV(X(-Lo / 2) - 18, Z(ft), Z(lvl), `water ${n(t.waterLevel)}`, 'waterLevel', X(-Lo / 2) - 2, X(-Lo / 2) - 2);
   g += leader(X(-Lo / 2 + wt / 2), Z(Ho * 0.85), X(-Lo / 2) - 14, Z(Ho) - 6, `wall ${n(wt, 2)}`, 'wallThickness');
   g += leader(X(-Li / 4), Z(ft / 2), X(-Li / 4) - 20, Z(0) + 20, `floor ${n(ft, 2)}`, 'floorThickness');
-  g += leader(xb + gap / 2, Z(ft + t.waterLevel * 0.5), xb - 30, Z(0) + 20, `fit gap ${n(pr.fitClearance, 2)} mm/side (printer)`, 'fitClearance');
+  g += leader(xb + gap / 2, Z(ft + t.waterLevel * 0.5), xb - 30, Z(0) + 38, `fit gap ${n(pr.fitClearance, 2)} mm/side (printer)`, 'fitClearance');
   const cx = X(-Li * 0.12);
   g += leader(cx, Z(lvl + amp * 0.9), cx + 30, Z(Ho) + 14 - 30 + 30, `waves Hs ${n(t.waveHeight, 1)}`, 'waveHeight');
 

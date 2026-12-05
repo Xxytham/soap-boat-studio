@@ -6,7 +6,7 @@
   <title>Soap Boat Studio: 3D-printable soap boats, tanks and water inserts</title>
   <meta name="description" content="Calculate the best dimensions for a soap-powered boat and download STLs for the boat, a test tank and a water-texture insert.">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><path d='M10 40h50c20 0 30 10 30 10s-10 10-30 10H10z' fill='%234f9bd9'/></svg>">
-  <link rel="stylesheet" href="css/style.css?v=20261205052934">
+  <link rel="stylesheet" href="css/style.css?v=20261205170223">
   <script type="importmap">
     { "imports": {
         "three": "./vendor/three/three.module.js",
@@ -138,6 +138,12 @@
       </ul>
       <p>Wave height is the significant height H<sub>s</sub>. Around the boat the sea calms to a clean waterline. On top of that sit a bow wave and a Kelvin wake, which spreads behind the stern in a V with a half-angle of 19.5°, as it does for any boat on deep water.</p>
 
+      <h3>The soap slick and the wake</h3>
+      <p>Behind the boat the insert shows the <b>soap slick</b>, the patch of water where soap has lowered the surface tension. Soap molecules damp short waves, so the slick is smooth, with almost no ripples. Its edge carries a small raised rim (a <i>Reynolds ridge</i>) where the soapy film meets clean water. Two small swirls sit at the stern corners, where the spreading soap rolls the surface into a pair of vortices. Around all of that runs the boat's V-shaped Kelvin wake.</p>
+
+      <h3>Handing it in</h3>
+      <p>The underside of the insert has a boat-shaped storage recess directly below the pocket. Put the boat in the dry tank, drop the insert on top, and the boat rides safely between the tank floor and the insert. The empty pocket on top reads "BOAT ENCLOSED", and your name is engraved on the bottom of the tank and the insert.</p>
+
       <h3>Running it</h3>
       <ol>
         <li>Fill the tank to the engraved fill line with clean water.</li>
@@ -158,6 +164,6 @@
       if (m) m.textContent = 'Failed to start: ' + (e.message || 'a script did not load') + '. Try a hard refresh (Ctrl/Cmd+Shift+R).';
     }, true);
   </script>
-  <script type="module" src="js/app.js?v=20261205052934"></script>
+  <script type="module" src="js/app.js?v=20261205170223"></script>
 </body>
 </html>

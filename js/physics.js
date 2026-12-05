@@ -1,6 +1,6 @@
 // Hydrostatics + Marangoni ("soap boat") propulsion model and optimizer.
 // All lengths in mm unless noted; SI internally for forces.
-import { hullPolygon, polyMoments } from './hull.js?v=20261205052934';
+import { hullPolygon, polyMoments } from './hull.js?v=20261205170223';
 
 export const MATERIALS = {
   PLA: { density: 1.24, label: 'PLA (1.24 g/cm³)' },
