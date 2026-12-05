@@ -108,7 +108,7 @@ const TANK_UI = [
   },
   {
     title: 'Water-surface insert', id: 'insert', open: true,
-    intro: 'A solid "water" block that drops into the dry tank. It is the tank interior minus the fit clearance, its top is a wave texture, and it has a pocket the boat sits in.',
+    intro: 'A solid "water" block that drops into the dry tank. It matches the tank's inside minus the fit clearance, with a wave-textured top and a pocket for the boat.',
     fields: [
       { o: 'tank', k: 'waterLevel', label: 'Water level (insert height)', min: 3, max: 140, step: 0.5, unit: 'mm' },
       { o: 'tank', k: 'insertClearance', label: 'Fit clearance per side', min: 0, max: 2, step: 0.05, unit: 'mm', help: '0.2–0.4 mm is a snug slip fit on most printers.' },
@@ -325,7 +325,7 @@ function boatWarnings(r, s) {
   if (b.bowShape === 'ogive' && b.bowLength < b.beam / 2) w.push(['info', 'The bow is too short for a tangent ogive, so an elliptical nose is used.']);
   if (b.wellPosition * b.length + b.wellDiameter / 2 > b.length - 2) w.push(['warn', 'The soap well extends past the bow.']);
   if (b.length > state.tank.innerLength / 2.5) w.push(['info', 'The boat is long compared with the tank, so runs will be short. Make the tank longer or the boat smaller.']);
-  if (r.wavesMakingDrag && !r.sinks) w.push(['info', 'The predicted speed is near 23 cm/s, the minimum speed of capillary ripples. Above it the boat spends energy making waves, so speed is capped.']);
+  if (r.wavesMakingDrag && !r.sinks) w.push(['info', 'The predicted speed is near 23 cm/s, the minimum speed of capillary ripples. Above it the boat spends energy making waves, so the predicted speed levels off near there.']);
   return w;
 }
 
