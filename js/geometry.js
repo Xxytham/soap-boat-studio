@@ -1,8 +1,8 @@
 // Solid modelling for the boat, tank and water insert.
 // Uses manifold-3d (WASM) so every exported STL is a single watertight,
 // manifold solid that slicers accept without repair.
-import Module from '../vendor/manifold/manifold.js';
-import { hullPolygon, polyMoments } from './hull.js';
+import Module from '../vendor/manifold/manifold.js?v=202612050316';
+import { hullPolygon, polyMoments } from './hull.js?v=202612050316';
 
 let M = null;
 export async function initGeometry() {

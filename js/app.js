@@ -1,7 +1,7 @@
-import { initGeometry, buildBoat, buildTank, buildInsert, boatPlacement } from './geometry.js';
-import { analyze, optimize, MATERIALS, PROPELLANTS, printerFeatures } from './physics.js';
-import { Viewer } from './viewer.js';
-import { toBinarySTL, placeOnBed, makeZip, download } from './stl.js';
+import { initGeometry, buildBoat, buildTank, buildInsert, boatPlacement } from './geometry.js?v=202612050316';
+import { analyze, optimize, MATERIALS, PROPELLANTS, printerFeatures } from './physics.js?v=202612050316';
+import { Viewer } from './viewer.js?v=202612050316';
+import { toBinarySTL, placeOnBed, makeZip, download } from './stl.js?v=202612050316';
 
 // ------------------------------------------------------------ defaults ---
 const DEFAULTS = {
