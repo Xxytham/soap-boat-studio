@@ -108,7 +108,7 @@ const TANK_UI = [
   },
   {
     title: 'Water-surface insert', id: 'insert', open: true,
-    intro: 'A solid "water" block that drops into the dry tank. It matches the tank's inside minus the fit clearance, with a wave-textured top and a pocket for the boat.',
+    intro: 'A solid "water" block that drops into the dry tank. It matches the tank\'s inside minus the fit clearance, with a wave-textured top and a pocket for the boat.',
     fields: [
       { o: 'tank', k: 'waterLevel', label: 'Water level (insert height)', min: 3, max: 140, step: 0.5, unit: 'mm' },
       { o: 'tank', k: 'insertClearance', label: 'Fit clearance per side', min: 0, max: 2, step: 0.05, unit: 'mm', help: '0.2–0.4 mm is a snug slip fit on most printers.' },

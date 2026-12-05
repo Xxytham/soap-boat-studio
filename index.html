@@ -116,6 +116,14 @@
   </main>
 
   <div id="toast" role="status" aria-live="polite"></div>
+  <script>
+    // If the app fails to start (script error, old browser), say so instead of spinning forever.
+    window.addEventListener('error', (e) => {
+      if (document.body.classList.contains('ready')) return;
+      const m = document.getElementById('loading-msg');
+      if (m) m.textContent = 'Failed to start: ' + (e.message || 'a script did not load') + '. Try a hard refresh (Ctrl/Cmd+Shift+R).';
+    }, true);
+  </script>
   <script type="module" src="js/app.js"></script>
 </body>
 </html>
