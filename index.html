@@ -6,7 +6,7 @@
   <title>Soap Boat Studio: 3D-printable soap boats, tanks and water inserts</title>
   <meta name="description" content="Calculate the best dimensions for a soap-powered boat and download STLs for the boat, a test tank and a water-texture insert.">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><path d='M10 40h50c20 0 30 10 30 10s-10 10-30 10H10z' fill='%234f9bd9'/></svg>">
-  <link rel="stylesheet" href="css/style.css?v=202612050316">
+  <link rel="stylesheet" href="css/style.css?v=20261205052934">
   <script type="importmap">
     { "imports": {
         "three": "./vendor/three/three.module.js",
@@ -22,7 +22,7 @@
     </div>
     <nav class="tabs" role="tablist">
       <button class="tab active" data-tab="boat" role="tab">1 · Boat</button>
-      <button class="tab" data-tab="tank" role="tab">2 · Tank &amp; water insert</button>
+      <button class="tab" data-tab="tank" role="tab">2 · Tank &amp; ocean insert</button>
       <button class="tab" data-tab="about" role="tab">How it works</button>
     </nav>
   </header>
@@ -42,10 +42,20 @@
       </div>
       <div class="downloads">
         <button type="button" id="dl-boat" class="primary big">⬇ Download boat STL</button>
-        <span class="hint">Print flat, no supports. Use 3–4 walls (or 100% infill) so it is watertight.</span>
+        <span class="hint">Print flat, no supports. With auto sizing on, every wall is a whole number of lines, so it prints solid and watertight.</span>
       </div>
       <div class="cards" id="boat-results"></div>
       <ul class="warnings" id="boat-warnings"></ul>
+      <div class="two-col">
+        <section class="panel-card">
+          <h3>Dimensions <span class="sub">hover a label or a control to link them; click a label to jump to its control</span></h3>
+          <div class="diagram" id="boat-diagram"></div>
+        </section>
+        <section class="panel-card">
+          <h3>Equations <span class="sub">live values for this design</span></h3>
+          <div class="equations" id="boat-equations"></div>
+        </section>
+      </div>
     </section>
   </main>
 
@@ -58,7 +68,7 @@
         <div class="busy" id="tank-busy"><div class="spinner small"></div> building…</div>
         <div class="viewer-bar">
           <label><input type="checkbox" data-view="showTank"> Tank</label>
-          <label><input type="checkbox" data-view="showInsert"> Water insert</label>
+          <label><input type="checkbox" data-view="showInsert"> Ocean insert</label>
           <label><input type="checkbox" data-view="showBoat"> Boat</label>
           <label><input type="checkbox" data-view="showWater"> Real water instead</label>
           <label><input type="checkbox" data-view="exploded"> Exploded</label>
@@ -68,11 +78,15 @@
       <div class="downloads">
         <button type="button" id="dl-boat2">⬇ Boat STL</button>
         <button type="button" id="dl-tank">⬇ Tank STL</button>
-        <button type="button" id="dl-insert">⬇ Water insert STL</button>
+        <button type="button" id="dl-insert">⬇ Ocean insert STL</button>
         <button type="button" id="dl-all" class="primary">⬇ All 3 (.zip)</button>
       </div>
       <div class="cards" id="tank-results"></div>
       <ul class="warnings" id="tank-warnings"></ul>
+      <section class="panel-card">
+        <h3>Dimensions <span class="sub">hover a label or a control to link them; click a label to jump to its control</span></h3>
+        <div class="diagram" id="tank-diagram"></div>
+      </section>
     </section>
   </main>
 
@@ -101,8 +115,28 @@
       <ul>
         <li><b>Boat:</b> print flat, no supports, with 3+ perimeters or 100% infill so water can't soak in. PETG and PP absorb less water than PLA. LW-PLA makes a very light, fast boat.</li>
         <li><b>Tank:</b> 3–4 perimeters and 4+ bottom layers so it holds water. Add a slightly hotter or slower first layer to help. If it weeps, brush on a coat of clear epoxy or varnish inside.</li>
-        <li><b>Water insert:</b> 10–15% infill is plenty. Print the top with "ironing" off so the wave texture shows. Blue or translucent filament looks best. It drops into the dry tank for display, with the boat sitting in its pocket.</li>
+        <li><b>Ocean insert:</b> 10–15% infill is plenty. Use 0.15 mm layers or PrusaSlicer's variable layer height to bring out the ripples, and leave ironing off. Blue or translucent filament looks best; a dry-brushed white on the crests sells the foam. It drops into the dry tank for display, with the boat sitting in its pocket.</li>
       </ul>
+
+      <h3>Printer-tuned sizes</h3>
+      <p>The default printer is a <b>Prusa MK4S</b> with a 0.4 mm nozzle (250 × 210 × 220 mm bed, 0.45 mm lines, 0.2 mm layers). From that the site derives:</p>
+      <ul>
+        <li>boat walls of 3 lines (1.35 mm) so they print watertight</li>
+        <li>a base of 5 layers (1.0 mm)</li>
+        <li>a soap slot of about 3 lines (1.35 mm), wide enough that it won't bridge shut</li>
+        <li>a 0.25 mm per-side gap between the insert and the tank. Both parts are about 24 cm long, so this is a little looser than a small-part slip fit.</li>
+        <li>a 0.3 mm gap around the boat in its pocket</li>
+      </ul>
+      <p>Choose "Custom printer" in the Printer section to change any of these.</p>
+
+      <h3>The ocean surface</h3>
+      <p>The insert's top is a sum of about 50 waves:</p>
+      <ul>
+        <li>a few long <b>swell</b> waves from slightly off the wind</li>
+        <li>a spread of shorter <b>wind waves</b> with sharpened, trochoidal crests (Gerstner waves)</li>
+        <li>patches of small <b>ripples</b></li>
+      </ul>
+      <p>Wave height is the significant height H<sub>s</sub>. Around the boat the sea calms to a clean waterline. On top of that sit a bow wave and a Kelvin wake, which spreads behind the stern in a V with a half-angle of 19.5°, as it does for any boat on deep water.</p>
 
       <h3>Running it</h3>
       <ol>
@@ -124,6 +158,6 @@
       if (m) m.textContent = 'Failed to start: ' + (e.message || 'a script did not load') + '. Try a hard refresh (Ctrl/Cmd+Shift+R).';
     }, true);
   </script>
-  <script type="module" src="js/app.js?v=202612050316"></script>
+  <script type="module" src="js/app.js?v=20261205052934"></script>
 </body>
 </html>

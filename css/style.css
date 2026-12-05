@@ -130,3 +130,42 @@ button.ghost { background: rgba(255,255,255,.85); }
   .stage { order: 1; }
   .viewer { height: 46vh; }
 }
+
+/* ---- descriptions, info lines ---- */
+.desc { font-size: .76rem; color: var(--muted); margin-top: 3px; line-height: 1.35; }
+.info-line { font-size: .78rem; color: #1d4b78; background: #eef5fc; border-radius: 6px; padding: 6px 9px; margin: 6px 0; line-height: 1.5; }
+.field { border-radius: 8px; padding: 2px 6px; margin-left: -6px; margin-right: -6px; transition: background .12s; }
+.field.hl { background: #fff1e0; box-shadow: inset 3px 0 0 var(--accent-2); }
+
+/* ---- cards: deltas ---- */
+.delta { font-size: .72rem; font-weight: 700; margin-left: 6px; vertical-align: middle; padding: 1px 5px; border-radius: 5px; }
+.delta.up { color: var(--good); background: #e5f5ec; }
+.delta.down { color: var(--bad); background: #fdecec; }
+.delta.neu { color: var(--muted); background: #eef2f6; }
+
+/* ---- diagram + equations ---- */
+.two-col { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; margin-top: 14px; align-items: start; }
+.panel-card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; margin-top: 14px; }
+.two-col .panel-card { margin-top: 0; }
+.panel-card h3 { margin: 0 0 8px; font-size: .95rem; color: var(--navy); }
+.panel-card h3 .sub { font-weight: 400; font-size: .76rem; color: var(--muted); margin-left: 6px; }
+.diagram-svg { width: 100%; height: auto; display: block; font-size: 11px; font-family: inherit; }
+.diagram-svg .cap { fill: var(--muted); font-size: 10px; }
+.diagram-svg .cap.water { fill: var(--accent); }
+.diagram-svg .dim { cursor: pointer; }
+.diagram-svg .dim .dl, .diagram-svg .dim .ext { stroke: #6b8199; stroke-width: 1; fill: none; }
+.diagram-svg .dim .ext { stroke-dasharray: 2 2; stroke: #a9b9ca; }
+.diagram-svg .dim text { fill: #2b4560; font-weight: 600; }
+.diagram-svg .dim .dot { fill: #6b8199; }
+.diagram-svg .dim .hit { fill: transparent; }
+.diagram-svg .dim.hl .dl, .diagram-svg .dim:hover .dl { stroke: var(--accent-2); stroke-width: 2; }
+.diagram-svg .dim.hl text, .diagram-svg .dim:hover text { fill: #b25d00; }
+.diagram-svg .dim.hl .dot { fill: var(--accent-2); }
+.equations h4 { margin: 12px 0 4px; font-size: .78rem; text-transform: uppercase; letter-spacing: .5px; color: var(--muted); }
+.eq { display: grid; grid-template-columns: 150px 1fr; gap: 2px 12px; padding: 7px 0; border-top: 1px dashed var(--line); font-size: .84rem; }
+.eq-name { font-weight: 700; color: var(--navy); grid-row: span 3; }
+.eq-f { font-family: "Cambria Math", "STIX Two Math", Georgia, serif; font-size: .95rem; }
+.eq-v { color: #29425c; font-variant-numeric: tabular-nums; }
+.eq-v b { color: var(--navy); }
+.eq-note { font-size: .74rem; color: var(--muted); }
+@media (max-width: 1250px) { .two-col { grid-template-columns: 1fr; } }

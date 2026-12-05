@@ -1,6 +1,6 @@
 // Hydrostatics + Marangoni ("soap boat") propulsion model and optimizer.
 // All lengths in mm unless noted; SI internally for forces.
-import { hullPolygon, polyMoments } from './hull.js?v=202612050316';
+import { hullPolygon, polyMoments } from './hull.js?v=20261205052934';
 
 export const MATERIALS = {
   PLA: { density: 1.24, label: 'PLA (1.24 g/cm³)' },
@@ -104,6 +104,8 @@ export function analyze(s, env) {
   const U = sinks ? 0 : lo;
   const Re = (U * s.L / 1000) / NU_W;
   const payloadG = ((VH - Vreq) / 1000) * (RHO_W / 1000);
+  const Cf = Re > 0 ? 1.328 / Math.sqrt(Math.max(1, Re)) : 0;
+  const Cw = 0.9 * Math.min(1, Math.max(0, (U - 0.85 * C_MIN) / (0.35 * C_MIN)));
 
   return {
     massG, draft: d, dStern, dBow, freeboard, sinks,
@@ -114,61 +116,87 @@ export function analyze(s, env) {
     crossTime: env.tankLength ? (env.tankLength - s.L) / 1000 / Math.max(U, 1e-6) : null,
     wellUL: s.wellVolume,
     filamentM: (s.V_mat / (Math.PI * 0.875 * 0.875)) / 1000,
+    // intermediate values, shown in the "Equations" panel
+    eq: {
+      rhoMat: env.density, Vmat: s.V_mat, Vreq, VH, A_dry: s.A_dry, A_floor: s.A_floor, tb: s.tb, H: s.H,
+      xG: s.cg.x, xB, KG: s.cg.z, KB, BM, IT: s.IxxDry, GML, theta,
+      dg: env.dg, W: s.W, L: s.L, S: s.S_bottom + s.P_hull * d, Sb: s.S_bottom, P: s.P_hull, Af: s.W * d,
+      Cf, Cd: formDragCoeff(s), Cw, rhoW: RHO_W, nu: NU_W, cMin: C_MIN,
+      tankLength: env.tankLength,
+    },
   };
 }
 
-/** Derived feature sizes from printer settings. */
-export function printerFeatures(env) {
-  const lw = env.lineWidth, lh = env.layerHeight;
+// ------------------------------------------------------------ printers ---
+// Clearances are per side. The MK4S values assume PLA/PETG with PrusaSlicer's
+// default elephant-foot compensation; the fit clearance is a little looser than
+// a small-part slip fit because the insert and tank are ~24 cm long.
+export const PRINTERS = {
+  mk4s: {
+    label: 'Prusa MK4S, 0.4 mm nozzle', bedX: 250, bedY: 210, bedZ: 220,
+    lineWidth: 0.45, layerHeight: 0.2, fitClearance: 0.25, pocketClearance: 0.3,
+  },
+  custom: { label: 'Custom printer…' },
+};
+
+/** Feature sizes derived from the printer. */
+export function printerFeatures(pr) {
+  const lw = pr.lineWidth, lh = pr.layerHeight;
   return {
-    wall: +(2 * lw).toFixed(2),                       // 2 perimeters
-    slotWall: +(2 * lw).toFixed(2),
-    base: +Math.max(0.8, Math.ceil(0.8 / lh) * lh).toFixed(2),
-    slot: +Math.min(2.0, Math.max(1.2, 3 * lw)).toFixed(2),
+    wall: +(3 * lw).toFixed(2),                        // 3 perimeters: watertight
+    slotWall: +(3 * lw).toFixed(2),
+    base: +Math.max(0.8, Math.ceil(1.0 / lh - 1e-9) * lh).toFixed(2), // ≈5 layers
+    slot: +Math.min(2.0, Math.max(1.2, 3 * lw)).toFixed(2),           // ≈3 lines: won't bridge shut
+    tankWall: +(5 * lw).toFixed(2),
+    tankFloor: +Math.max(1.6, Math.ceil(2.0 / lh - 1e-9) * lh).toFixed(2),
   };
 }
 
-/** Choose a well size/position that fits inside the hull. */
-function fitWell(p) {
+/** Well size/position that fits inside the hull. */
+export function fitWell(p) {
   const R = p.beam / 2;
   const Lb = p.bowLength;
   const xs = p.length - Lb;
   const rw = Math.max(3, Math.min(0.24 * p.beam, R - p.wallThickness - p.slotWallThickness - 1.5));
   // centre the well near the bow shoulder, but keep it inside the parallel body
-  const xw = Math.min(xs + rw * 0.2, p.length - Lb * 0.35 - rw) ;
+  const xw = Math.min(xs + rw * 0.2, p.length - Lb * 0.35 - rw);
   return { wellDiameter: +(2 * rw).toFixed(1), wellPosition: +(Math.max(0.35 * p.length, xw) / p.length).toFixed(3) };
+}
+
+/** Apply the "auto" switches: printer-sized features and an auto-fitted well. */
+export function resolveBoat(boat, pr) {
+  const p = { ...boat };
+  if (boat.autoFeatures) {
+    const f = printerFeatures(pr);
+    p.baseThickness = f.base; p.wallThickness = f.wall; p.slotWallThickness = f.slotWall; p.slotWidth = f.slot;
+  }
+  if (boat.autoWell) Object.assign(p, fitWell(p));
+  return p;
 }
 
 /**
  * Search hull proportions and wall height for maximum predicted speed,
  * subject to freeboard and course-keeping (length/beam) constraints.
+ * Returns the raw (unresolved) settings to store, with auto switches on.
  */
-export function optimize(base, env, c) {
-  const feat = printerFeatures(env);
+export function optimize(base, pr, env, c) {
   let best = null;
   const tried = { n: 0 };
   for (let ar = c.arMin; ar <= c.arMax + 1e-9; ar += 0.1) {
     for (let bf = 0.2; bf <= 0.5 + 1e-9; bf += 0.05) {
-      const p = {
-        ...base,
+      const raw = {
+        ...base, autoFeatures: true, autoWell: true, slotThrough: true,
         beam: +(base.length / ar).toFixed(1),
         bowLength: +(base.length * bf).toFixed(1),
-        baseThickness: feat.base,
-        wallThickness: feat.wall,
-        slotWallThickness: feat.slotWall,
-        slotWidth: feat.slot,
-        slotThrough: true,
       };
-      Object.assign(p, fitWell(p));
       for (let hw = 2.0; hw <= 14; hw += 0.25) {
-        p.wallHeight = +hw.toFixed(2);
+        raw.wallHeight = +hw.toFixed(2);
         tried.n++;
-        const r = analyze(approxSummary(p), env);
+        const r = analyze(approxSummary(resolveBoat(raw, pr)), env);
         if (r.sinks) continue;
         // generous margin because the fast model ignores trim
         if (r.freeboard < c.minFreeboard * 1.15) continue;
-        const score = r.speed;
-        if (!best || score > best.score + 1e-6) best = { score, params: { ...p }, result: r };
+        if (!best || r.speed > best.score + 1e-6) best = { score: r.speed, params: { ...raw }, result: r };
         break; // taller walls only add weight: first feasible height is best
       }
     }

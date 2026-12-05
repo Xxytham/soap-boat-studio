@@ -1,8 +1,8 @@
 // Solid modelling for the boat, tank and water insert.
 // Uses manifold-3d (WASM) so every exported STL is a single watertight,
 // manifold solid that slicers accept without repair.
-import Module from '../vendor/manifold/manifold.js?v=202612050316';
-import { hullPolygon, polyMoments } from './hull.js?v=202612050316';
+import Module from '../vendor/manifold/manifold.js?v=20261205052934';
+import { hullPolygon, polyMoments, halfWidthAt } from './hull.js?v=20261205052934';
 
 let M = null;
 export async function initGeometry() {
@@ -176,56 +176,136 @@ function mulberry32(a) {
   };
 }
 
-/** Returns a function h(x,y) -> height offset (mm) for the water texture. */
-export function waterField(t, placement) {
-  const rnd = mulberry32(Math.floor(t.waveSeed) * 9973 + 17);
-  const comps = [];
-  const n = 7;
-  const dir0 = (t.waveDirection * Math.PI) / 180;
-  let ampSum = 0;
-  for (let i = 0; i < n; i++) {
-    const lam = t.waveLength * (0.55 + 0.9 * rnd());
-    const th = dir0 + (rnd() * 2 - 1) * Math.PI * t.waveRandomness;
-    const a = Math.pow(lam / t.waveLength, 1.2) * (0.6 + 0.4 * rnd());
-    comps.push({ k: (2 * Math.PI) / lam, cx: Math.cos(th), cy: Math.sin(th), ph: rnd() * Math.PI * 2, a });
-    ampSum += a;
-  }
-  const A = t.waveAmplitude / (ampSum * 0.62); // normalise so typical crest ≈ amplitude
-  const chop = t.waveChop;
+// Sea-state presets. waveHeight is the significant wave height Hs (≈ the
+// average of the highest third of crest-to-trough heights), in mm.
+export const SEA_STATES = {
+  calm: { label: 'Calm', waveHeight: 0.7, swellLength: 70, windLength: 15, choppiness: 0.3, ripples: 0.25, spread: 0.5 },
+  breezy: { label: 'Breezy', waveHeight: 1.3, swellLength: 80, windLength: 19, choppiness: 0.5, ripples: 0.35, spread: 0.45 },
+  ocean: { label: 'Lively ocean', waveHeight: 2.0, swellLength: 90, windLength: 23, choppiness: 0.7, ripples: 0.45, spread: 0.4 },
+  stormy: { label: 'Stormy', waveHeight: 3.2, swellLength: 110, windLength: 30, choppiness: 0.85, ripples: 0.5, spread: 0.35 },
+};
 
-  const wake = t.wake && placement;
-  const alpha = (19.47 * Math.PI) / 180;
-  const tanA = Math.tan(alpha);
-  const lamW = Math.max(4, t.waveLength * 0.8);
+/** Where the boat sits: near the far (+x) end, heading +x, wake trailing back. */
+export function boatPlacement(t, boat, clearance) {
+  const Lx = t.innerLength - 2 * clearance;
+  const rn = Math.min(9, (t.innerWidth - 2 * clearance) / 6);
+  const margin = Math.max(rn + 8, 0.1 * Lx);
+  const cx = Math.max(0, Lx / 2 - margin - boat.length / 2);
+  return {
+    cx, cy: 0, heading: 0, dirX: 1, dirY: 0,
+    sternX: cx - boat.length / 2, sternY: 0, halfBeam: boat.beam / 2,
+  };
+}
+
+/**
+ * Ocean height field. Returns h(x, y) in mm relative to the mean water level.
+ *  - swell + wind sea: directional spectrum of Gerstner (trochoidal) waves,
+ *    so crests are sharp and troughs broad, like real water
+ *  - ripples: short capillary waves in wind-driven patches ("cat's paws")
+ *  - boat: calm waterline ring around the hull, a bow wave and a Kelvin wake
+ */
+export function waterField(t, boat, pl, res) {
+  const rnd = mulberry32(Math.floor(t.waveSeed) * 9973 + 17);
+  const gauss = () => { let u = 0; for (let i = 0; i < 4; i++) u += rnd(); return (u - 2) / 0.577; };
+  const dir0 = (t.waveDirection * Math.PI) / 180;
+  const comps = [];
+  const add = (lam, th, a) => comps.push({ k: (2 * Math.PI) / lam, cx: Math.cos(th), cy: Math.sin(th), ph: rnd() * Math.PI * 2, a });
+  // swell: a few long, fairly regular waves from slightly off the wind
+  const swellDir = dir0 + 0.45;
+  for (let i = 0; i < 4; i++) add(t.swellLength * (0.85 + 0.35 * rnd()), swellDir + gauss() * 0.12, 0);
+  const nSwell = comps.length;
+  // wind sea: log-spaced wavelengths, cos²-ish directional spreading
+  const nWind = 28;
+  for (let i = 0; i < nWind; i++) {
+    const lam = t.windLength * Math.exp(Math.log(0.4) + (Math.log(1.8) - Math.log(0.4)) * ((i + rnd()) / nWind));
+    add(lam, dir0 + gauss() * Math.PI * 0.5 * t.spread, 0);
+  }
+  // amplitudes: swell gets ~35 % of the energy; wind sea ∝ λ (similar steepness)
+  let eS = 0, eW = 0;
+  comps.forEach((c, i) => {
+    const lam = (2 * Math.PI) / c.k;
+    c.a = i < nSwell ? (0.7 + 0.3 * rnd()) : lam * (0.5 + 0.5 * rnd());
+    if (i < nSwell) eS += c.a * c.a; else eW += c.a * c.a;
+  });
+  const sigma = t.waveHeight / 4;                       // Hs = 4σ, σ² = Σa²/2
+  const fS = Math.sqrt((0.35 * 2 * sigma * sigma) / eS), fW = Math.sqrt((0.65 * 2 * sigma * sigma) / eW);
+  comps.forEach((c, i) => { c.a *= i < nSwell ? fS : fW; });
+  // Gerstner steepness: Σ Q·k·a = choppiness (< 1 keeps the surface a height field)
+  const ka = comps.reduce((s, c) => s + c.k * c.a, 0) || 1;
+  for (const c of comps) c.q = (Math.min(0.95, t.choppiness) * (c.k * c.a / ka)) / (c.k * c.a || 1) * c.a; // = Q·a
+
+  // ripples: short waves, any direction but mostly downwind, in patches
+  const rip = [];
+  const lamMin = Math.max(2.5, 4 * res);
+  for (let i = 0; i < 18; i++) {
+    const lam = lamMin * (1 + 1.4 * rnd());
+    const th = dir0 + gauss() * 1.1;
+    rip.push({ k: (2 * Math.PI) / lam, cx: Math.cos(th), cy: Math.sin(th), ph: rnd() * Math.PI * 2, a: 1 });
+  }
+  const ripA = (0.35 * t.ripples) / Math.sqrt(rip.length / 2);
+  const patch = [0, 1, 2].map(() => ({ k: (2 * Math.PI) / (35 + 40 * rnd()), cx: gauss(), cy: gauss(), ph: rnd() * 6.283 }));
+
+  // boat frame helpers
+  const L = boat.length, Lb = Math.min(boat.bowLength, L * 0.95);
+  const calmR = 7;                                      // mm of calm water hugging the hull
+  const Aw = t.wake ? t.wakeStrength : 0;
+  const tanA = Math.tan((19.47 * Math.PI) / 180);
+  const lamW = Math.max(5, t.windLength * 0.55);
   const decay = Math.max(20, t.wakeLength);
-  const Aw = t.wakeStrength;
   const sDiv = Math.sin((35 * Math.PI) / 180), cDiv = Math.cos((35 * Math.PI) / 180);
 
   return (x, y) => {
-    let h = 0;
-    for (const c of comps) {
-      let s = Math.sin(c.k * (x * c.cx + y * c.cy) + c.ph);
-      // "choppiness": sharpen crests, flatten troughs (trochoid-ish)
-      if (chop > 0) s = (1 - chop) * s + chop * (2 * Math.pow((s + 1) / 2, 2.2) - 0.55);
-      h += c.a * s;
+    // --- Gerstner: find the undisplaced point p0 with p0 + D(p0) = (x, y)
+    let px = x, py = y;
+    for (let it = 0; it < 3; it++) {
+      let dx = 0, dy = 0;
+      for (const c of comps) {
+        const cs = Math.cos(c.k * (px * c.cx + py * c.cy) + c.ph) * c.q;
+        dx += c.cx * cs; dy += c.cy * cs;
+      }
+      px = x - dx; py = y - dy;
     }
-    h *= A;
-    if (wake) {
-      const dx = x - placement.sternX, dy = y - placement.sternY;
-      const u = -(dx * placement.dirX + dy * placement.dirY);      // distance behind stern
-      if (u > 0) {
-        const v = Math.abs(-dx * placement.dirY + dy * placement.dirX); // lateral offset
-        const env = Math.exp(-u / decay) * (1 - Math.exp(-u / 4));
-        const edge = u * tanA + placement.halfBeam;
-        // transverse waves inside the Kelvin wedge
-        if (v < edge) {
-          const q = v / edge;
-          h += Aw * 0.45 * env * Math.cos((2 * Math.PI * u) / lamW) * (1 - q * q);
+    let h = 0;
+    for (const c of comps) h += c.a * Math.sin(c.k * (px * c.cx + py * c.cy) + c.ph);
+    // --- ripples in patches; a bit stronger on crests
+    if (ripA > 0) {
+      let m = 0;
+      for (const p of patch) m += Math.sin(p.k * (x * p.cx + y * p.cy) + p.ph);
+      m = Math.max(0, Math.min(1, 0.45 + 0.35 * m)) * (1 + 0.6 * Math.max(0, h) / (sigma * 2 + 1e-6));
+      let r = 0;
+      for (const c of rip) r += Math.sin(c.k * (x * c.cx + y * c.cy) + c.ph);
+      h += ripA * m * r;
+    }
+    if (!pl) return h;
+
+    // --- boat: distance to hull (boat frame: u from stern, v across)
+    const u = x - pl.sternX, v = y - pl.cy, av = Math.abs(v);
+    const du = u < 0 ? -u : u > L ? u - L : 0;
+    const hw = halfWidthAt(boat, Math.min(L, Math.max(0, u)));
+    const dv = Math.max(0, av - hw);
+    const dist = Math.hypot(du, dv);
+    // calm ring: waves fade to the mean level at the hull so the boat sits "in" the water
+    const s = Math.min(1, dist / calmR);
+    h *= s * s * (3 - 2 * s);
+    // the boat's own waves sit on top of the calm ring
+    if (Aw > 0) {
+      // bow wave: a crest wrapped around the nose
+      if (u > L - Lb - 5) {
+        const along = Math.min(1, Math.max(0, (u - (L - Lb)) / Lb + 0.3));
+        h += 0.7 * Aw * along * Math.exp(-((dist - 3) ** 2) / 8);
+      }
+      // Kelvin wake behind the stern
+      const ub = -u;                                     // distance behind the stern
+      if (ub > -2) {
+        const uu = Math.max(0, ub);
+        const env = Math.exp(-uu / decay) * (1 - Math.exp(-(uu + 1) / 5));
+        const edge = uu * tanA + pl.halfBeam;
+        if (av < edge) {
+          const q = av / edge;
+          h += Aw * 0.4 * env * Math.cos((2 * Math.PI * uu) / lamW) * (1 - q * q);
         }
-        // divergent waves along the wedge edges
-        const sig = 0.35 * lamW + 0.04 * u;
-        const g = Math.exp(-Math.pow((v - edge) / sig, 2));
-        h += Aw * env * g * Math.cos((2 * Math.PI * (u * cDiv + v * sDiv)) / (lamW * 0.8));
+        const sig = 0.3 * lamW + 0.04 * uu;
+        h += Aw * env * Math.exp(-(((av - edge) / sig) ** 2)) * Math.cos((2 * Math.PI * (uu * cDiv + av * sDiv)) / (lamW * 0.8));
       }
     }
     return h;
@@ -266,8 +346,14 @@ function heightfieldManifold(x0, x1, y0, y1, res, zfun) {
   for (let j = 0; j < ny; j++) {
     for (let i = 0; i < nx; i++) {
       const a = j * (nx + 1) + i, b = a + 1, c = a + (nx + 1), d = c + 1;
-      tv[w++] = a; tv[w++] = b; tv[w++] = d;
-      tv[w++] = a; tv[w++] = d; tv[w++] = c;
+      // split each cell along the shorter diagonal for a smoother surface
+      if (Math.abs(vp[a * 3 + 2] - vp[d * 3 + 2]) <= Math.abs(vp[b * 3 + 2] - vp[c * 3 + 2])) {
+        tv[w++] = a; tv[w++] = b; tv[w++] = d;
+        tv[w++] = a; tv[w++] = d; tv[w++] = c;
+      } else {
+        tv[w++] = a; tv[w++] = b; tv[w++] = c;
+        tv[w++] = b; tv[w++] = d; tv[w++] = c;
+      }
     }
   }
   for (let k = 0; k < nPer; k++) {
@@ -280,45 +366,34 @@ function heightfieldManifold(x0, x1, y0, y1, res, zfun) {
   return T(new M.Manifold(new M.Mesh({ numProp: 3, vertProperties: vp, triVerts: tv })));
 }
 
-/** Where the boat sits inside the insert (insert/tank centred at origin). */
-export function boatPlacement(t, boat) {
-  const Lx = t.innerLength - 2 * t.insertClearance;
-  const Wy = t.innerWidth - 2 * t.insertClearance;
-  const cx = (t.boatX - 0.5) * Lx;
-  const cy = (t.boatY - 0.5) * Wy;
-  const h = (t.boatHeading * Math.PI) / 180;
-  const dirX = Math.cos(h), dirY = Math.sin(h);
-  return {
-    cx, cy, heading: t.boatHeading, dirX, dirY,
-    sternX: cx - dirX * boat.length / 2, sternY: cy - dirY * boat.length / 2,
-    halfBeam: boat.beam / 2,
-  };
-}
-
 /**
  * Water-surface insert that drops into the tank in place of real water.
- * @param t tank / insert settings
- * @param boat boat params (for the pocket)
+ * @param t tank / sea settings
+ * @param boat resolved boat params (for the pocket)
  * @param pocketDepth depth of the boat pocket below the mean surface (mm)
+ * @param pr printer (clearances)
  */
-export function buildInsert(t, boat, pocketDepth) {
+export function buildInsert(t, boat, pocketDepth, pr) {
   return scoped(() => {
-    const c = t.insertClearance;
+    const c = pr.fitClearance;
     const Lx = t.innerLength - 2 * c, Wy = t.innerWidth - 2 * c;
     const r = Math.max(0, t.innerRadius - c);
     const level = t.waterLevel;
-    const pl = boatPlacement(t, boat);
-    const hf = waterField(t, pl);
+    const pl = t.boatSlot ? boatPlacement(t, boat, c) : null;
+    const hf = waterField(t, boat, pl, t.resolution);
     const minTop = 1.0;
-    const field = heightfieldManifold(-Lx / 2 - 1, Lx / 2 + 1, -Wy / 2 - 1, Wy / 2 + 1, t.resolution,
-      (x, y) => Math.max(minTop, level + hf(x, y)));
+    let zMin = Infinity, zMax = -Infinity;
+    const field = heightfieldManifold(-Lx / 2 - 1, Lx / 2 + 1, -Wy / 2 - 1, Wy / 2 + 1, t.resolution, (x, y) => {
+      const z = Math.max(minTop, level + hf(x, y));
+      if (z < zMin) zMin = z; if (z > zMax) zMax = z;
+      return z;
+    });
     const outline = roundedRect(Lx, Wy, r);
     let ins = T(field.intersect(extrude(outline, level + 50, -1)));
 
     const floorZ = Math.max(0.6, level - pocketDepth);
-    if (t.boatSlot) {
-      const pocket2d = T(T(T(hullCS(boat, t.pocketClearance).translate([-boat.length / 2, 0]))
-        .rotate(pl.heading)).translate([pl.cx, pl.cy]));
+    if (pl) {
+      const pocket2d = T(hullCS(boat, pr.pocketClearance).translate([pl.sternX, pl.cy]));
       ins = T(ins.subtract(extrude(pocket2d, level + 60, floorZ)));
     }
     if (t.fingerNotches) {
@@ -327,6 +402,6 @@ export function buildInsert(t, boat, pocketDepth) {
       ins = T(ins.subtract(extrude(notch, level + 60, -5)));
     }
     const mesh = meshOut(ins);
-    return { mesh, bbox: bbox(mesh), volume: ins.volume(), floorZ, placement: pl };
+    return { mesh, bbox: bbox(mesh), volume: ins.volume(), floorZ, placement: pl, zMin, zMax };
   });
 }

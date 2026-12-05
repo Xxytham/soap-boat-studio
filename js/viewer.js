@@ -3,6 +3,28 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 
+// Ocean colour ramp by height: deep water in troughs, foam on the highest crests.
+const RAMP = [
+  [-2.5, [0.03, 0.16, 0.30]],
+  [-1.0, [0.05, 0.28, 0.50]],
+  [0.0, [0.10, 0.45, 0.72]],
+  [0.55, [0.25, 0.66, 0.86]],
+  [0.9, [0.70, 0.90, 0.97]],
+  [1.15, [0.97, 0.99, 1.00]],
+];
+function heightColors(vert, { level, amp }) {
+  const n = vert.length / 3, col = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) {
+    const t = (vert[i * 3 + 2] - level) / Math.max(0.2, amp);
+    let k = 0;
+    while (k < RAMP.length - 2 && t > RAMP[k + 1][0]) k++;
+    const [t0, c0] = RAMP[k], [t1, c1] = RAMP[k + 1];
+    const f = Math.max(0, Math.min(1, (t - t0) / (t1 - t0)));
+    for (let j = 0; j < 3; j++) col[i * 3 + j] = c0[j] + (c1[j] - c0[j]) * f;
+  }
+  return new THREE.BufferAttribute(col, 3);
+}
+
 export class Viewer {
   constructor(container) {
     this.container = container;
@@ -67,9 +89,11 @@ export class Viewer {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(mesh.vert, 3));
     geo.setIndex(new THREE.BufferAttribute(mesh.tri, 1));
+    if (opts.heightColors) geo.setAttribute('color', heightColors(mesh.vert, opts.heightColors));
     const shaded = toCreasedNormals(geo, (opts.crease ?? 30) * Math.PI / 180);
     const mat = new THREE.MeshStandardMaterial({
-      color: opts.color ?? 0x8fb6d8,
+      color: opts.heightColors ? 0xffffff : (opts.color ?? 0x8fb6d8),
+      vertexColors: !!opts.heightColors,
       roughness: opts.roughness ?? 0.55,
       metalness: 0.0,
       transparent: (opts.opacity ?? 1) < 1,
