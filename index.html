@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Soap Boat Studio: 3D-printable soap boats, tanks and water inserts</title>
+  <meta name="description" content="Calculate the best dimensions for a soap-powered boat and download STLs for the boat, a test tank and a water-texture insert.">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><path d='M10 40h50c20 0 30 10 30 10s-10 10-30 10H10z' fill='%234f9bd9'/></svg>">
+  <link rel="stylesheet" href="css/style.css">
+  <script type="importmap">
+    { "imports": {
+        "three": "./vendor/three/three.module.js",
+        "three/addons/": "./vendor/three/addons/"
+    } }
+  </script>
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <svg viewBox="0 0 64 32" width="44" height="22" aria-hidden="true"><path d="M2 6h38c12 0 20 10 20 10s-8 10-20 10H2z" fill="#9cc8ee" stroke="#fff" stroke-width="2"/><circle cx="42" cy="16" r="5" fill="none" stroke="#fff" stroke-width="2"/><path d="M2 16h35" stroke="#fff" stroke-width="2"/></svg>
+      <div><h1>Soap Boat Studio</h1><p>Optimize, preview &amp; 3D-print a soap-powered boat</p></div>
+    </div>
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-tab="boat" role="tab">1 · Boat</button>
+      <button class="tab" data-tab="tank" role="tab">2 · Tank &amp; water insert</button>
+      <button class="tab" data-tab="about" role="tab">How it works</button>
+    </nav>
+  </header>
+
+  <div id="loading"><div class="spinner"></div><span id="loading-msg">Loading…</span></div>
+
+  <!-- ============================== BOAT ============================== -->
+  <main id="panel-boat" class="panel">
+    <aside class="sidebar" id="boat-form"></aside>
+    <section class="stage">
+      <div class="viewer-wrap">
+        <div class="viewer" id="boat-view"></div>
+        <div class="viewer-bar">
+          <label><input type="checkbox" data-view="boatWater"> Show waterline</label>
+          <button type="button" id="boat-frame" class="ghost">Reset view</button>
+        </div>
+      </div>
+      <div class="downloads">
+        <button type="button" id="dl-boat" class="primary big">⬇ Download boat STL</button>
+        <span class="hint">Print flat, no supports. Use 3–4 walls (or 100% infill) so it is watertight.</span>
+      </div>
+      <div class="cards" id="boat-results"></div>
+      <ul class="warnings" id="boat-warnings"></ul>
+    </section>
+  </main>
+
+  <!-- ============================== TANK ============================== -->
+  <main id="panel-tank" class="panel" hidden>
+    <aside class="sidebar" id="tank-form"></aside>
+    <section class="stage">
+      <div class="viewer-wrap">
+        <div class="viewer" id="tank-view"></div>
+        <div class="busy" id="tank-busy"><div class="spinner small"></div> building…</div>
+        <div class="viewer-bar">
+          <label><input type="checkbox" data-view="showTank"> Tank</label>
+          <label><input type="checkbox" data-view="showInsert"> Water insert</label>
+          <label><input type="checkbox" data-view="showBoat"> Boat</label>
+          <label><input type="checkbox" data-view="showWater"> Real water instead</label>
+          <label><input type="checkbox" data-view="exploded"> Exploded</label>
+          <button type="button" id="tank-frame" class="ghost">Reset view</button>
+        </div>
+      </div>
+      <div class="downloads">
+        <button type="button" id="dl-boat2">⬇ Boat STL</button>
+        <button type="button" id="dl-tank">⬇ Tank STL</button>
+        <button type="button" id="dl-insert">⬇ Water insert STL</button>
+        <button type="button" id="dl-all" class="primary">⬇ All 3 (.zip)</button>
+      </div>
+      <div class="cards" id="tank-results"></div>
+      <ul class="warnings" id="tank-warnings"></ul>
+    </section>
+  </main>
+
+  <!-- ============================== ABOUT ============================= -->
+  <main id="panel-about" class="panel about" hidden>
+    <article>
+      <h2>How a soap boat works</h2>
+      <p>Water's surface behaves like a stretched skin. Surface tension pulls on every edge of the boat equally, so it stays put. Soap leaking from the stern <b>lowers the surface tension behind the boat</b> (about 72 → 30 mN/m for dish soap). The pull from the front is now stronger than the pull from the back, so the boat moves forward. This is the <i>Marangoni effect</i>.</p>
+      <p>In this design the soap sits in the round <b>well</b>. A narrow <b>slot</b> runs from the well to the stern and is cut through the floor. Water wicks up the slot and touches the soap, and soapy water leaks out the back. A narrow slot meters the soap so the run lasts longer.</p>
+
+      <h3>What the calculator models</h3>
+      <ul>
+        <li><b>Buoyancy.</b> Mass comes from the exact solid volume × material density. The draft is solved from the displaced volume of the sealed (dry) footprint. The flooded slot and well don't count, except for the well's floor.</li>
+        <li><b>Freeboard and trim.</b> Trim comes from the centre of gravity of the real mesh versus the centre of buoyancy. The calculator reports the freeboard at the lowest end.</li>
+        <li><b>Stability.</b> Transverse metacentric height GM = KB + I/V − KG. Flat soap boats are extremely stable.</li>
+        <li><b>Thrust.</b> F ≈ Δγ × beam, assuming the soap spreads across the full stern.</li>
+        <li><b>Drag.</b> Laminar skin friction (Blasius, C<sub>f</sub> = 1.328/√Re) on the wetted area, plus form drag that depends on bow fineness. A capillary-wave drag term turns on near 23 cm/s, the slowest speed at which ripples can travel.</li>
+        <li><b>Top speed.</b> The speed at which drag equals thrust. Treat it as the speed just after the soap goes in. Real boats slow down as the water fills with soap.</li>
+      </ul>
+
+      <h3>What "Optimize" does</h3>
+      <p>It keeps your length and bow style. It sets wall and slot sizes from your nozzle width (2 lines for walls, about 3 for the slot) and the base from your layer height. Then it tests every length-to-beam ratio in your range against bow lengths from 20% to 50% of the hull. For each combination it finds the lowest wall that still gives your minimum freeboard, since extra wall height only adds weight. The fastest design wins, and the exact solid model double-checks it.</p>
+      <p>The model favours wide, light, low boats. The length-to-beam limit is there because very short, wide boats spin rather than track straight.</p>
+
+      <h3>Printing tips</h3>
+      <ul>
+        <li><b>Boat:</b> print flat, no supports, with 3+ perimeters or 100% infill so water can't soak in. PETG and PP repel water better than PLA. LW-PLA makes a very light, fast boat.</li>
+        <li><b>Tank:</b> 3–4 perimeters and 4+ bottom layers so it holds water. Add a slightly hotter or slower first layer to help. If it weeps, brush on a coat of clear epoxy or varnish inside.</li>
+        <li><b>Water insert:</b> 10–15% infill is plenty. Print the top with "ironing" off so the wave texture shows. Blue or translucent filament looks best. It drops into the dry tank for display, with the boat sitting in its pocket.</li>
+      </ul>
+
+      <h3>Running it</h3>
+      <ol>
+        <li>Fill the tank to the engraved fill line with clean water.</li>
+        <li>Set the boat at one end, stern against the wall.</li>
+        <li>Put one drop of dish soap into the well. Don't flood the deck.</li>
+        <li>Once soap is in the water the boat stops working, so <b>change the water</b> (and rinse the boat) between runs.</li>
+      </ol>
+      <p class="muted">Built with <a href="https://threejs.org">three.js</a> and <a href="https://github.com/elalish/manifold">Manifold</a>. Everything runs in your browser and nothing is uploaded.</p>
+    </article>
+  </main>
+
+  <div id="toast" role="status" aria-live="polite"></div>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
